@@ -140,21 +140,17 @@ export function RemoteWork() {
 
   useEffect(() => {
     if (!loaded || !workspace || !user) return;
-    const timestamp = new Date().toISOString();
     void supabase
-      .from("workspace_presence")
-      .upsert(
-        {
-          workspace_id: workspace.id,
-          user_id: user.id,
-          status: presence.status,
-          status_expires_at: presence.expiresAt ? new Date(presence.expiresAt).toISOString() : null,
-          checked_in_at: presence.checkedInAt ? new Date(presence.checkedInAt).toISOString() : null,
-          last_seen_at: timestamp,
-          updated_at: timestamp,
-        },
-        { onConflict: "workspace_id,user_id" },
-      )
+      .rpc("save_workspace_presence", {
+        target_workspace_id: workspace.id,
+        target_status: presence.status,
+        target_status_expires_at: presence.expiresAt
+          ? new Date(presence.expiresAt).toISOString()
+          : null,
+        target_checked_in_at: presence.checkedInAt
+          ? new Date(presence.checkedInAt).toISOString()
+          : null,
+      })
       .then((result: { error: { message: string } | null }) => {
         if (result.error) toast.error("Pulse could not save your shared workspace status.");
       });

@@ -282,29 +282,10 @@ function WorkspacePresenceHeartbeat() {
     if (loading || !user || !workspace) return;
     let active = true;
     const beat = async () => {
-      const timestamp = new Date().toISOString();
-      const { data, error } = await supabase
-        .from("workspace_presence")
-        .select("user_id")
-        .eq("workspace_id", workspace.id)
-        .eq("user_id", user.id)
-        .maybeSingle();
-      if (!active || error) return;
-      if (data) {
-        await supabase
-          .from("workspace_presence")
-          .update({ last_seen_at: timestamp, updated_at: timestamp })
-          .eq("workspace_id", workspace.id)
-          .eq("user_id", user.id);
-      } else {
-        await supabase.from("workspace_presence").insert({
-          workspace_id: workspace.id,
-          user_id: user.id,
-          status: "Available for Collaboration",
-          last_seen_at: timestamp,
-          updated_at: timestamp,
-        });
-      }
+      if (!active) return;
+      await supabase.rpc("heartbeat_workspace_presence", {
+        target_workspace_id: workspace.id,
+      });
     };
     void beat();
     const interval = window.setInterval(() => void beat(), 60_000);
