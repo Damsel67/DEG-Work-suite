@@ -4,10 +4,12 @@ import {
   AudioLines,
   Building2,
   CalendarDays,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Copy,
   Filter,
   FileText,
   FolderOpen,
@@ -38,6 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useWorkspace } from "@/lib/supabase/workspace-context";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { createCalendarFeedLink } from "@/lib/calendar-feed.server";
 
 type Section = "chats" | "channels" | "contacts" | "history" | "files" | "calendar";
 type NavEntry = { key: string; label: string; icon: LucideIcon; group?: string };
@@ -691,6 +694,9 @@ function CalendarView({ selectedCalendar }: { selectedCalendar: string }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [calendarFeedUrl, setCalendarFeedUrl] = useState("");
+  const [feedBusy, setFeedBusy] = useState(false);
+  const [feedCopied, setFeedCopied] = useState(false);
   const { workspace } = useWorkspace();
   const supabase = createSupabaseBrowserClient();
   const week = getWeekDays(weekAnchor);
@@ -755,6 +761,32 @@ function CalendarView({ selectedCalendar }: { selectedCalendar: string }) {
     toast.success("Event saved to your DEG calendar");
   }
 
+  async function connectPhoneCalendar() {
+    setFeedBusy(true);
+    setFeedCopied(false);
+    try {
+      const result = await createCalendarFeedLink();
+      setCalendarFeedUrl(`${window.location.origin}${result.path}`);
+      toast.success("Private calendar link created");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create a calendar subscription link.",
+      );
+    } finally {
+      setFeedBusy(false);
+    }
+  }
+
+  async function copyCalendarFeed() {
+    try {
+      await navigator.clipboard.writeText(calendarFeedUrl);
+      setFeedCopied(true);
+      toast.success("Calendar link copied");
+    } catch {
+      toast.error("Clipboard access is unavailable. Select and copy the link instead.");
+    }
+  }
+
   const shiftWeek = (amount: number) => {
     setWeekAnchor((date) => {
       const next = new Date(date);
@@ -783,32 +815,66 @@ function CalendarView({ selectedCalendar }: { selectedCalendar: string }) {
           </Button>
           <span className="ml-2 text-xs text-muted-foreground">GMT+1 · Africa/Lagos</span>
         </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button className="bg-ochre text-dark-bark hover:bg-ochre/90">
-              <Plus aria-hidden="true" /> Create Event <ChevronDown aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              onSelect={() => {
-                setEventType("meeting");
-                setCreateOpen(true);
-              }}
-            >
-              Schedule Meeting
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => {
-                setEventType("live_event");
-                setCreateOpen(true);
-              }}
-            >
-              Schedule Live Event
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void connectPhoneCalendar()}
+            disabled={feedBusy}
+          >
+            <CalendarDays aria-hidden="true" />
+            {feedBusy ? "Connecting…" : calendarFeedUrl ? "Create new link" : "Connect phone calendar"}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button className="bg-ochre text-dark-bark hover:bg-ochre/90">
+                <Plus aria-hidden="true" /> Create Event <ChevronDown aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onSelect={() => {
+                  setEventType("meeting");
+                  setCreateOpen(true);
+                }}
+              >
+                Schedule Meeting
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setEventType("live_event");
+                  setCreateOpen(true);
+                }}
+              >
+                Schedule Live Event
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
+
+      {calendarFeedUrl && (
+        <section className="rounded-lg border border-border bg-card/50 p-4" aria-label="Phone calendar connection">
+          <h3 className="text-sm font-semibold">Add DEG reminders to your phone calendar</h3>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            Paste this private link into Apple Calendar, Google Calendar (From URL), or Outlook
+            (Subscribe from web). Keep it private; creating a new link revokes this one.
+          </p>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <Input
+              readOnly
+              value={calendarFeedUrl}
+              aria-label="Private phone calendar subscription link"
+              onFocus={(event) => event.currentTarget.select()}
+              className="min-w-0 flex-1 text-xs"
+            />
+            <Button type="button" variant="outline" onClick={() => void copyCalendarFeed()}>
+              {feedCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              {feedCopied ? "Copied" : "Copy link"}
+            </Button>
+          </div>
+        </section>
+      )}
 
       {isTeamCalendar ? (
         <section className="flex min-h-64 flex-1 flex-col rounded-lg border border-border bg-card/30 p-5">
