@@ -71,7 +71,7 @@ export const HUDDLE_SECTIONS: {
     key: "reminders",
     label: "Reminders",
     icon: Bell,
-    setup: "Huddle reminder records and notifications are not configured yet.",
+    setup: "Create reminders for your workspace and include them in your subscribed phone calendar.",
   },
   {
     key: "notebooks",

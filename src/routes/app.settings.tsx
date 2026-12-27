@@ -1,6 +1,17 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { BriefcaseBusiness, CircleUserRound, KeyRound, Mail, Palette } from "lucide-react";
+import {
+  BriefcaseBusiness,
+  CalendarDays,
+  Check,
+  CircleUserRound,
+  Copy,
+  KeyRound,
+  Mail,
+  Palette,
+  RefreshCw,
+} from "lucide-react";
+import { toast } from "sonner";
 import { PageHeader, Panel } from "@/components/app/ui";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -8,13 +19,14 @@ import { useWorkspace } from "@/lib/supabase/workspace-context";
 import { useTheme } from "@/lib/theme";
 import { pageHead } from "@/lib/seo";
 import { cn } from "@/lib/utils";
+import { createCalendarFeedLink } from "@/lib/calendar-feed.server";
 
 export const Route = createFileRoute("/app/settings")({
   head: () => pageHead("My Settings", "Your DEG Workspace profile and account details."),
   component: SettingsPage,
 });
 
-type SettingsSection = "profile" | "account";
+type SettingsSection = "profile" | "account" | "calendar";
 
 function SettingsPage() {
   const [section, setSection] = useState<SettingsSection>("profile");
@@ -46,6 +58,7 @@ function SettingsPage() {
             [
               ["profile", "Profile", CircleUserRound],
               ["account", "Account", KeyRound],
+              ["calendar", "Calendar", CalendarDays],
             ] as const
           ).map(([key, label, Icon]) => (
             <button
@@ -123,7 +136,7 @@ function SettingsPage() {
               connected yet.
             </p>
           </section>
-        ) : (
+        ) : section === "account" ? (
           <div className="space-y-5">
             <Panel title="Account">
               <div className="space-y-5 p-5">
@@ -205,8 +218,117 @@ function SettingsPage() {
               </div>
             </Panel>
           </div>
+        ) : (
+          <CalendarConnections />
         )}
       </div>
+    </div>
+  );
+}
+
+function CalendarConnections() {
+  const [feedPath, setFeedPath] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  async function makeLink() {
+    setBusy(true);
+    setCopied(false);
+    try {
+      const result = await createCalendarFeedLink();
+      setFeedPath(`${window.location.origin}${result.path}`);
+      toast.success("Private calendar link created. Any older link has been revoked.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not create a calendar subscription link.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(feedPath);
+      setCopied(true);
+      toast.success("Calendar link copied");
+    } catch {
+      toast.error("Clipboard access is unavailable. Select and copy the link instead.");
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <Panel title="Phone calendar reminders">
+        <div className="space-y-4 p-5">
+          <div>
+            <h2 className="font-semibold">Subscribe to your DEG calendar</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
+              Create a private, read-only calendar link for Apple Calendar, Google Calendar, or
+              Outlook. It includes scheduled DEG meetings, dated tasks, and reminders, with their
+              alert times. Changes in DEG appear when your calendar provider refreshes its
+              subscription.
+            </p>
+          </div>
+          <Button type="button" onClick={() => void makeLink()} disabled={busy}>
+            {busy ? <RefreshCw className="animate-spin" /> : <CalendarDays />}
+            {busy ? "Creating link…" : feedPath ? "Rotate private link" : "Create private link"}
+          </Button>
+          {feedPath && (
+            <div className="space-y-2 rounded-xl border border-border bg-background/60 p-4">
+              <label htmlFor="deg-calendar-feed" className="text-xs font-semibold">
+                Private subscription link
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="deg-calendar-feed"
+                  readOnly
+                  value={feedPath}
+                  onFocus={(event) => event.currentTarget.select()}
+                  className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-xs"
+                />
+                <Button type="button" variant="outline" onClick={() => void copyLink()}>
+                  {copied ? <Check /> : <Copy />}
+                  {copied ? "Copied" : "Copy link"}
+                </Button>
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">
+                Anyone with this link can read your calendar feed. Keep it private. Rotating it
+                revokes the previous link.
+              </p>
+            </div>
+          )}
+        </div>
+      </Panel>
+      <Panel title="Add it to your phone">
+        <ol className="grid gap-4 p-5 text-sm leading-6 md:grid-cols-3">
+          <li>
+            <h3 className="font-semibold">Apple Calendar</h3>
+            <p className="mt-1 text-muted-foreground">
+              On iPhone, open Calendar, add a subscription calendar, and paste the private link.
+              Turn on event alerts for that calendar.
+            </p>
+          </li>
+          <li>
+            <h3 className="font-semibold">Google Calendar</h3>
+            <p className="mt-1 text-muted-foreground">
+              Add the link from Google Calendar on the web under Add calendar → From URL. Then make
+              sure that calendar is visible in the Google Calendar app on your phone.
+            </p>
+          </li>
+          <li>
+            <h3 className="font-semibold">Outlook</h3>
+            <p className="mt-1 text-muted-foreground">
+              In Outlook Calendar, choose Add calendar → Subscribe from web, paste the private link,
+              and enable Outlook notifications on your phone.
+            </p>
+          </li>
+        </ol>
+        <p className="border-t border-border px-5 py-4 text-xs leading-5 text-muted-foreground">
+          Calendar providers choose when to refresh subscriptions, so updates may not appear
+          immediately. Phone alerts also depend on the provider’s notification settings.
+        </p>
+      </Panel>
     </div>
   );
 }

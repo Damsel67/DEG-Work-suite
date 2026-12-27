@@ -30,6 +30,7 @@ import { Route as AppRelationsRouteImport } from './routes/app.relations'
 import { Route as AppSettingsRouteImport } from './routes/app.settings'
 import { Route as AppSupportRouteImport } from './routes/app.support'
 import { Route as AppTasksRouteImport } from './routes/app.tasks'
+import { Route as CalendarFeedTokenRouteImport } from './routes/calendar-feed.$token'
 import { Route as AppHuddleSectionRouteImport } from './routes/app.huddle.$section'
 import { Route as AppSuiteAppIdRouteImport } from './routes/app.suite.$appId'
 
@@ -138,6 +139,11 @@ const AppTasksRoute = AppTasksRouteImport.update({
   path: '/tasks',
   getParentRoute: () => AppRoute,
 } as any)
+const CalendarFeedTokenRoute = CalendarFeedTokenRouteImport.update({
+  id: '/calendar-feed/$token',
+  path: '/calendar-feed/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppHuddleSectionRoute = AppHuddleSectionRouteImport.update({
   id: '/huddle/$section',
   path: '/huddle/$section',
@@ -170,6 +176,7 @@ export interface FileRoutesByFullPath {
   '/app/settings': typeof AppSettingsRoute
   '/app/support': typeof AppSupportRoute
   '/app/tasks': typeof AppTasksRoute
+  '/calendar-feed/$token': typeof CalendarFeedTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/huddle/$section': typeof AppHuddleSectionRoute
   '/app/suite/$appId': typeof AppSuiteAppIdRoute
@@ -194,6 +201,7 @@ export interface FileRoutesByTo {
   '/app/settings': typeof AppSettingsRoute
   '/app/support': typeof AppSupportRoute
   '/app/tasks': typeof AppTasksRoute
+  '/calendar-feed/$token': typeof CalendarFeedTokenRoute
   '/app': typeof AppIndexRoute
   '/app/huddle/$section': typeof AppHuddleSectionRoute
   '/app/suite/$appId': typeof AppSuiteAppIdRoute
@@ -220,6 +228,7 @@ export interface FileRoutesById {
   '/app/settings': typeof AppSettingsRoute
   '/app/support': typeof AppSupportRoute
   '/app/tasks': typeof AppTasksRoute
+  '/calendar-feed/$token': typeof CalendarFeedTokenRoute
   '/app/': typeof AppIndexRoute
   '/app/huddle/$section': typeof AppHuddleSectionRoute
   '/app/suite/$appId': typeof AppSuiteAppIdRoute
@@ -247,6 +256,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/app/support'
     | '/app/tasks'
+    | '/calendar-feed/$token'
     | '/app/'
     | '/app/huddle/$section'
     | '/app/suite/$appId'
@@ -271,6 +281,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/app/support'
     | '/app/tasks'
+    | '/calendar-feed/$token'
     | '/app'
     | '/app/huddle/$section'
     | '/app/suite/$appId'
@@ -296,6 +307,7 @@ export interface FileRouteTypes {
     | '/app/settings'
     | '/app/support'
     | '/app/tasks'
+    | '/calendar-feed/$token'
     | '/app/'
     | '/app/huddle/$section'
     | '/app/suite/$appId'
@@ -306,6 +318,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   ModulesRoute: typeof ModulesRoute
   TrustRoute: typeof TrustRoute
+  CalendarFeedTokenRoute: typeof CalendarFeedTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -457,6 +470,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTasksRouteImport
       parentRoute: typeof AppRoute
     }
+    '/calendar-feed/$token': {
+      id: '/calendar-feed/$token'
+      path: '/calendar-feed/$token'
+      fullPath: '/calendar-feed/$token'
+      preLoaderRoute: typeof CalendarFeedTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/app/huddle/$section': {
       id: '/app/huddle/$section'
       path: '/huddle/$section'
@@ -525,6 +545,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   ModulesRoute: ModulesRoute,
   TrustRoute: TrustRoute,
+  CalendarFeedTokenRoute: CalendarFeedTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

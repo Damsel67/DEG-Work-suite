@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   AtSign,
   AudioLines,
@@ -37,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useWorkspace } from "@/lib/supabase/workspace-context";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type Section = "chats" | "channels" | "contacts" | "history" | "files" | "calendar";
 type NavEntry = { key: string; label: string; icon: LucideIcon; group?: string };
@@ -681,14 +682,78 @@ function FilesBrowser({ destination }: { destination: string }) {
 function CalendarView({ selectedCalendar }: { selectedCalendar: string }) {
   const [weekAnchor, setWeekAnchor] = useState(() => new Date());
   const [teamChecked, setTeamChecked] = useState(false);
+  const [events, setEvents] = useState<CalendarEventRow[]>([]);
+  const [eventTitle, setEventTitle] = useState("");
+  const [eventStart, setEventStart] = useState("");
+  const [eventEnd, setEventEnd] = useState("");
+  const [eventType, setEventType] = useState<"meeting" | "live_event">("meeting");
+  const [eventReminder, setEventReminder] = useState("15");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const { workspace } = useWorkspace();
+  const supabase = createSupabaseBrowserClient();
   const week = getWeekDays(weekAnchor);
   const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Lagos",
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     weekday: "short",
     day: "numeric",
     month: "short",
   });
   const isTeamCalendar = selectedCalendar === "team-calendars";
+
+  const loadEvents = useCallback(async () => {
+    if (!workspace || isTeamCalendar) return;
+    const { data, error } = await supabase
+      .from("calendar_events")
+      .select("id, title, start_at, end_at, event_type")
+      .eq("workspace_id", workspace.id)
+      .gte("end_at", new Date(Date.now() - 7 * 86400000).toISOString())
+      .order("start_at")
+      .limit(100);
+    if (error) {
+      setLoadError(true);
+      return;
+    }
+    setLoadError(false);
+    setEvents((data ?? []) as CalendarEventRow[]);
+  }, [isTeamCalendar, supabase, workspace]);
+
+  useEffect(() => {
+    void loadEvents();
+  }, [loadEvents]);
+
+  async function createEvent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspace || !eventTitle.trim() || !eventStart || !eventEnd) return;
+    const start = new Date(eventStart);
+    const end = new Date(eventEnd);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+      toast.error("Choose an end time after the start time.");
+      return;
+    }
+    setSaving(true);
+    const { error } = await supabase.from("calendar_events").insert({
+      workspace_id: workspace.id,
+      title: eventTitle.trim(),
+      event_type: eventType,
+      start_at: start.toISOString(),
+      end_at: end.toISOString(),
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      reminder_offsets_minutes: [Number(eventReminder)],
+    });
+    setSaving(false);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    setEventTitle("");
+    setEventStart("");
+    setEventEnd("");
+    setCreateOpen(false);
+    await loadEvents();
+    toast.success("Event saved to your DEG calendar");
+  }
 
   const shiftWeek = (amount: number) => {
     setWeekAnchor((date) => {
@@ -726,16 +791,18 @@ function CalendarView({ selectedCalendar }: { selectedCalendar: string }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem
-              onSelect={() =>
-                toast.info("Meeting scheduling is not connected to a calendar provider yet.")
-              }
+              onSelect={() => {
+                setEventType("meeting");
+                setCreateOpen(true);
+              }}
             >
               Schedule Meeting
             </DropdownMenuItem>
             <DropdownMenuItem
-              onSelect={() =>
-                toast.info("Live event scheduling is not connected to calendar storage yet.")
-              }
+              onSelect={() => {
+                setEventType("live_event");
+                setCreateOpen(true);
+              }}
             >
               Schedule Live Event
             </DropdownMenuItem>
@@ -760,53 +827,152 @@ function CalendarView({ selectedCalendar }: { selectedCalendar: string }) {
           </p>
         </section>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card/20">
-          <div className="min-w-[74rem]">
-            <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
-              No calendar events are connected yet. Scheduled meetings will appear in their time
-              slots when calendar data is available.
-            </p>
-            <div
-              className="sticky top-0 z-10 grid border-b border-border bg-card"
-              style={{ gridTemplateColumns: "4rem repeat(7, minmax(9rem, 1fr))" }}
+        <>
+          {createOpen && (
+            <form
+              onSubmit={createEvent}
+              className="rounded-xl border border-border bg-card p-4"
+              aria-label={eventType === "meeting" ? "Schedule meeting" : "Schedule live event"}
             >
-              <div className="border-r border-border p-2" aria-hidden="true" />
-              {week.map((date) => (
-                <div
-                  key={date.toISOString()}
-                  className="border-r border-border px-3 py-3 text-center text-xs font-medium"
+              <div className="grid gap-3 md:grid-cols-2">
+                <Input
+                  required
+                  maxLength={200}
+                  value={eventTitle}
+                  onChange={(event) => setEventTitle(event.target.value)}
+                  placeholder={eventType === "meeting" ? "Meeting title" : "Live event title"}
+                  aria-label="Event title"
+                  className="md:col-span-2"
+                />
+                <label className="space-y-1 text-xs text-muted-foreground">
+                  Starts
+                  <Input
+                    required
+                    type="datetime-local"
+                    value={eventStart}
+                    onChange={(event) => setEventStart(event.target.value)}
+                    aria-label="Event start time"
+                  />
+                </label>
+                <label className="space-y-1 text-xs text-muted-foreground">
+                  Ends
+                  <Input
+                    required
+                    type="datetime-local"
+                    value={eventEnd}
+                    onChange={(event) => setEventEnd(event.target.value)}
+                    aria-label="Event end time"
+                  />
+                </label>
+                <label className="space-y-1 text-xs text-muted-foreground">
+                  Remind me
+                  <select
+                    value={eventReminder}
+                    onChange={(event) => setEventReminder(event.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                  >
+                    <option value="15">15 minutes before</option>
+                    <option value="60">1 hour before</option>
+                    <option value="1440">1 day before</option>
+                  </select>
+                </label>
+                <div className="flex items-end justify-end gap-2">
+                  <Button type="button" variant="ghost" onClick={() => setCreateOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={saving}>
+                    {saving ? "Saving…" : "Save event"}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {loadError ? (
+            <p className="rounded-lg border border-border bg-card/30 p-4 text-sm text-muted-foreground">
+              Calendar storage is not available yet. Apply the calendar events and reminders
+              migration to the development Supabase project to enable it.
+            </p>
+          ) : events.length > 0 ? (
+            <section className="space-y-2" aria-label="Scheduled DEG calendar events">
+              {events.map((event) => (
+                <article
+                  key={event.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/50 px-4 py-3"
                 >
-                  {formatter.format(date)}
+                  <div>
+                    <h3 className="text-sm font-semibold">{event.title}</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {event.event_type === "meeting" ? "Meeting" : "Live event"} ·{" "}
+                      {new Intl.DateTimeFormat(undefined, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      }).format(new Date(event.start_at))}
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-border px-2.5 py-1 text-xs capitalize text-muted-foreground">
+                    {event.event_type.replace("_", " ")}
+                  </span>
+                </article>
+              ))}
+            </section>
+          ) : (
+            <p className="rounded-lg border border-dashed border-border bg-card/20 px-4 py-3 text-sm text-muted-foreground">
+              No DEG events in this calendar yet. Schedule a meeting or live event to get started.
+            </p>
+          )}
+
+          <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card/20">
+            <div className="min-w-[74rem]">
+              <div
+                className="sticky top-0 z-10 grid border-b border-border bg-card"
+                style={{ gridTemplateColumns: "4rem repeat(7, minmax(9rem, 1fr))" }}
+              >
+                <div className="border-r border-border p-2" aria-hidden="true" />
+                {week.map((date) => (
+                  <div
+                    key={date.toISOString()}
+                    className="border-r border-border px-3 py-3 text-center text-xs font-medium"
+                  >
+                    {formatter.format(date)}
+                  </div>
+                ))}
+              </div>
+              {Array.from({ length: 16 }, (_, index) => index + 7).map((hour) => (
+                <div
+                  key={hour}
+                  className="grid min-h-14 border-b border-border/70"
+                  style={{ gridTemplateColumns: "4rem repeat(7, minmax(9rem, 1fr))" }}
+                >
+                  <div className="border-r border-border px-2 pt-1 text-right text-[0.68rem] text-muted-foreground">
+                    {new Intl.DateTimeFormat(undefined, {
+                      hour: "numeric",
+                      hour12: true,
+                    }).format(new Date(2020, 0, 1, hour))}
+                  </div>
+                  {week.map((date) => (
+                    <div
+                      key={`${date.toDateString()}-${hour}`}
+                      className="border-r border-border/70"
+                    />
+                  ))}
                 </div>
               ))}
             </div>
-            {Array.from({ length: 16 }, (_, index) => index + 7).map((hour) => (
-              <div
-                key={hour}
-                className="grid min-h-14 border-b border-border/70"
-                style={{ gridTemplateColumns: "4rem repeat(7, minmax(9rem, 1fr))" }}
-              >
-                <div className="border-r border-border px-2 pt-1 text-right text-[0.68rem] text-muted-foreground">
-                  {new Intl.DateTimeFormat("en-NG", {
-                    timeZone: "Africa/Lagos",
-                    hour: "numeric",
-                    hour12: true,
-                  }).format(new Date(2020, 0, 1, hour))}
-                </div>
-                {week.map((date) => (
-                  <div
-                    key={`${date.toDateString()}-${hour}`}
-                    className="border-r border-border/70"
-                  />
-                ))}
-              </div>
-            ))}
           </div>
-        </div>
+        </>
       )}
     </div>
   );
 }
+
+type CalendarEventRow = {
+  id: string;
+  title: string;
+  start_at: string;
+  end_at: string;
+  event_type: "meeting" | "live_event";
+};
 
 function getWeekDays(anchor: Date) {
   const start = new Date(anchor);

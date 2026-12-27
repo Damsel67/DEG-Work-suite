@@ -6,6 +6,7 @@ import { HUDDLE_SECTIONS } from "@/lib/huddle-sections";
 import { pageHead } from "@/lib/seo";
 import { RemoteWork } from "@/components/app/RemoteWork";
 import { HuddleContextualWorkspace } from "@/components/app/HuddleContextualWorkspace";
+import { HuddleReminders } from "@/components/app/HuddleReminders";
 
 export const Route = createFileRoute("/app/huddle/$section")({
   head: () => pageHead("Huddle", "Huddle collaboration"),
@@ -30,6 +31,7 @@ function HuddleSectionPage() {
   }
 
   if (selected.key === "availability") return <RemoteWork />;
+  if (selected.key === "reminders") return <HuddleReminders />;
 
   if (
     ["chats", "channels", "contacts", "history", "meetings", "files", "calendar"].includes(
