@@ -1,5 +1,5 @@
 -- Calendar event storage and private calendar subscription feeds.
--- Apply through a reviewed development migration before using the feature.
+-- Applied to the connected Supabase project as migration calendar_events_and_reminders.
 
 alter table public.tasks
   add column if not exists due_at timestamptz,
