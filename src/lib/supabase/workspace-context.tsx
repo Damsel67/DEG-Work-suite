@@ -266,7 +266,55 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       refresh,
     ],
   );
-  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+  return (
+    <WorkspaceContext.Provider value={value}>
+      <WorkspacePresenceHeartbeat />
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+function WorkspacePresenceHeartbeat() {
+  const { user, workspace, loading } = useWorkspace();
+  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
+
+  useEffect(() => {
+    if (loading || !user || !workspace) return;
+    let active = true;
+    const beat = async () => {
+      const timestamp = new Date().toISOString();
+      const { data, error } = await supabase
+        .from("workspace_presence")
+        .select("user_id")
+        .eq("workspace_id", workspace.id)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (!active || error) return;
+      if (data) {
+        await supabase
+          .from("workspace_presence")
+          .update({ last_seen_at: timestamp, updated_at: timestamp })
+          .eq("workspace_id", workspace.id)
+          .eq("user_id", user.id);
+      } else {
+        await supabase.from("workspace_presence").insert({
+          workspace_id: workspace.id,
+          user_id: user.id,
+          status: "Available for Collaboration",
+          last_seen_at: timestamp,
+          updated_at: timestamp,
+        });
+      }
+    };
+    void beat();
+    const interval = window.setInterval(() => void beat(), 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [loading, supabase, user, workspace]);
+
+  return null;
 }
 
 export function useWorkspace() {
@@ -274,3 +322,4 @@ export function useWorkspace() {
   if (!value) throw new Error("useWorkspace must be used inside WorkspaceProvider");
   return value;
 }
+

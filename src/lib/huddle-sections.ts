@@ -23,7 +23,7 @@ export const HUDDLE_SECTIONS: {
     label: "Hive",
     icon: MessagesSquare,
     setup:
-      "Persistent conversations and message membership tables are not configured in the connected Supabase project. The existing Chats route and behavior remain unchanged.",
+      "Workspace-scoped direct and group conversations are stored in Supabase and update live for their participants.",
   },
   {
     key: "channels",
@@ -44,7 +44,7 @@ export const HUDDLE_SECTIONS: {
     label: "Contacts",
     icon: Users,
     setup:
-      "The current workspace schema stores member IDs and roles, but not a Huddle contact directory or presence data.",
+      "Workspace members and live availability are shown from the authenticated workspace directory.",
   },
   {
     key: "files",
@@ -58,20 +58,21 @@ export const HUDDLE_SECTIONS: {
     label: "Calendar",
     icon: CalendarDays,
     setup:
-      "Personal and team calendars will appear here when calendar and event storage is configured.",
+      "Personal calendar events and reminders are stored in Supabase and can sync through a private calendar subscription link.",
   },
   {
     key: "history",
     label: "History",
     icon: Clock3,
     setup:
-      "Conversation and meeting history will be available after the corresponding Huddle records are persisted.",
+      "Direct and group conversation history is available in Hive. Call and attended meeting history still needs a meeting provider.",
   },
   {
     key: "reminders",
     label: "Reminders",
     icon: Bell,
-    setup: "Create reminders for your workspace and include them in your subscribed phone calendar.",
+    setup:
+      "Create reminders for your workspace and include them in your subscribed phone calendar.",
   },
   {
     key: "notebooks",
@@ -84,13 +85,14 @@ export const HUDDLE_SECTIONS: {
     label: "Team Availability",
     icon: CalendarDays,
     setup:
-      "The workspace currently has no shared presence records or employee directory. Pulse stores only your own status in this browser.",
+      "Signed-in workspace members and their Huddle status are shared live through Supabase presence.",
   },
   {
     key: "availability",
     label: "Pulse",
     icon: BriefcaseBusiness,
     setup:
-      "No presence or availability provider is configured, so this page does not invent online states.",
+      "Pulse shares status and check-in state with workspace members. Phone push alerts still require a notification provider.",
   },
 ];
+

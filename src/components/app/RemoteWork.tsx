@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   BriefcaseBusiness,
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useWorkspace } from "@/lib/supabase/workspace-context";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -38,92 +39,146 @@ type WorkStatus =
   | "Do Not Disturb"
   | "Offline";
 type StoredPresence = { status: WorkStatus; expiresAt: number | null; checkedInAt: number | null };
+type TeamPresence = StoredPresence & {
+  userId: string;
+  name: string;
+  lastSeenAt: number;
+};
 const DEFAULT_PRESENCE: StoredPresence = {
   status: "Available for Collaboration",
   expiresAt: null,
   checkedInAt: null,
 };
-const pulseExpiryTimers = new Map<string, number>();
-
-function keepExpiryRunning(key: string, expiresAt: number | null) {
-  const prior = pulseExpiryTimers.get(key);
-  if (prior) window.clearTimeout(prior);
-  pulseExpiryTimers.delete(key);
-  if (!expiresAt) return;
-  const timer = window.setTimeout(
-    () => {
-      try {
-        const saved = JSON.parse(localStorage.getItem(key) ?? "null") as StoredPresence | null;
-        if (saved?.expiresAt === expiresAt && expiresAt <= Date.now()) {
-          localStorage.setItem(
-            key,
-            JSON.stringify({ ...saved, status: "Available for Collaboration", expiresAt: null }),
-          );
-          window.dispatchEvent(new Event("deg-pulse-change"));
-        }
-      } catch {
-        // The current status remains readable even if browser storage is unavailable.
-      }
-      pulseExpiryTimers.delete(key);
-    },
-    Math.max(0, expiresAt - Date.now()),
-  );
-  pulseExpiryTimers.set(key, timer);
-}
-
 export function RemoteWork() {
-  const { user, workspace } = useWorkspace();
-  const presenceKey = user && workspace ? `deg-pulse:${workspace.id}:${user.id}` : null;
+  const { user, workspace, profileName } = useWorkspace();
+  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const [presence, setPresence] = useState(DEFAULT_PRESENCE);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [teamPresence, setTeamPresence] = useState<TeamPresence[]>([]);
+  const [presenceError, setPresenceError] = useState("");
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const checkedIn = presence.checkedInAt !== null;
-  const displayName = String(user?.user_metadata?.["full_name"] || user?.email || "You");
-  const initials = displayName
-    .split(/[\s@._-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("");
+  const displayName = String(profileName || user?.user_metadata?.["full_name"] || "You");
+  const loadTeamPresence = useCallback(async () => {
+    if (!workspace || !user) return;
+    const [directoryResult, presenceResult] = await Promise.all([
+      supabase.rpc("list_huddle_workspace_members", { target_workspace_id: workspace.id }),
+      supabase
+        .from("workspace_presence")
+        .select("user_id, status, status_expires_at, checked_in_at, last_seen_at")
+        .eq("workspace_id", workspace.id),
+    ]);
+    if (directoryResult.error || presenceResult.error) {
+      setPresenceError(
+        (directoryResult.error ?? presenceResult.error)?.message ?? "Presence could not be loaded.",
+      );
+      setLoaded(true);
+      return;
+    }
+    setPresenceError("");
+    const names = new Map<string, string>(
+      ((directoryResult.data ?? []) as { user_id: string; display_name: string }[]).map(
+        (member) => [member.user_id, member.display_name],
+      ),
+    );
+    const rows = (
+      (presenceResult.data ?? []) as {
+        user_id: string;
+        status: WorkStatus;
+        status_expires_at: string | null;
+        checked_in_at: string | null;
+        last_seen_at: string;
+      }[]
+    ).map((row) => ({
+      userId: row.user_id,
+      name: names.get(row.user_id) ?? "Workspace member",
+      status: row.status,
+      expiresAt: row.status_expires_at ? Date.parse(row.status_expires_at) : null,
+      checkedInAt: row.checked_in_at ? Date.parse(row.checked_in_at) : null,
+      lastSeenAt: Date.parse(row.last_seen_at),
+    }));
+    setTeamPresence(rows);
+    const ownPresence = rows.find((row) => row.userId === user.id);
+    if (ownPresence) {
+      const next = {
+        status:
+          ownPresence.expiresAt && ownPresence.expiresAt <= Date.now()
+            ? ("Available for Collaboration" as const)
+            : ownPresence.status,
+        expiresAt:
+          ownPresence.expiresAt && ownPresence.expiresAt > Date.now()
+            ? ownPresence.expiresAt
+            : null,
+        checkedInAt: ownPresence.checkedInAt,
+      };
+      setPresence((current) =>
+        current.status === next.status &&
+        current.expiresAt === next.expiresAt &&
+        current.checkedInAt === next.checkedInAt
+          ? current
+          : next,
+      );
+    } else {
+      setPresence(DEFAULT_PRESENCE);
+    }
+    setLoaded(true);
+  }, [supabase, user, workspace]);
 
   useEffect(() => {
     setLoaded(false);
-    if (!presenceKey) return;
-    try {
-      const raw = localStorage.getItem(presenceKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as StoredPresence;
-        if (parsed.expiresAt && parsed.expiresAt <= Date.now()) {
-          keepExpiryRunning(presenceKey, null);
-          setPresence({ ...parsed, status: "Available for Collaboration", expiresAt: null });
-        } else {
-          keepExpiryRunning(presenceKey, parsed.expiresAt);
-          setPresence(parsed);
-        }
-      } else {
-        setPresence(DEFAULT_PRESENCE);
-      }
-    } catch {
-      setPresence(DEFAULT_PRESENCE);
-      keepExpiryRunning(presenceKey, null);
+    if (!workspace || !user) {
+      setLoaded(true);
+      return;
     }
-    setLoaded(true);
-  }, [presenceKey]);
+    void loadTeamPresence();
+  }, [loadTeamPresence, user, workspace]);
 
   useEffect(() => {
-    if (!loaded || !presenceKey) return;
-    try {
-      localStorage.setItem(presenceKey, JSON.stringify(presence));
-      window.dispatchEvent(new Event("deg-pulse-change"));
-    } catch {
-      toast.error("Pulse could not save your status in this browser.");
-    }
-  }, [loaded, presenceKey, presence]);
+    if (!loaded || !workspace || !user) return;
+    const timestamp = new Date().toISOString();
+    void supabase
+      .from("workspace_presence")
+      .upsert(
+        {
+          workspace_id: workspace.id,
+          user_id: user.id,
+          status: presence.status,
+          status_expires_at: presence.expiresAt ? new Date(presence.expiresAt).toISOString() : null,
+          checked_in_at: presence.checkedInAt ? new Date(presence.checkedInAt).toISOString() : null,
+          last_seen_at: timestamp,
+          updated_at: timestamp,
+        },
+        { onConflict: "workspace_id,user_id" },
+      )
+      .then((result: { error: { message: string } | null }) => {
+        if (result.error) toast.error("Pulse could not save your shared workspace status.");
+      });
+  }, [loaded, presence, supabase, user, workspace]);
+
+  useEffect(() => {
+    if (!workspace || !user) return;
+    const channel = supabase
+      .channel(`pulse-presence:${workspace.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "workspace_presence",
+          filter: `workspace_id=eq.${workspace.id}`,
+        },
+        () => void loadTeamPresence(),
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [loadTeamPresence, supabase, user, workspace]);
 
   useEffect(() => {
     if (!presence.expiresAt) return;
@@ -153,39 +208,6 @@ export function RemoteWork() {
   }, []);
   useEffect(() => () => streamRef.current?.getTracks().forEach((track) => track.stop()), []);
 
-  useEffect(() => {
-    if (!presenceKey) return;
-    const syncPresence = () => {
-      try {
-        const saved = JSON.parse(
-          localStorage.getItem(presenceKey) ?? "null",
-        ) as StoredPresence | null;
-        if (!saved) return;
-        const next =
-          saved.expiresAt && saved.expiresAt <= Date.now()
-            ? { ...saved, status: "Available for Collaboration" as const, expiresAt: null }
-            : saved;
-        keepExpiryRunning(presenceKey, next.expiresAt);
-        setPresence((current) =>
-          current.status === next.status &&
-          current.expiresAt === next.expiresAt &&
-          current.checkedInAt === next.checkedInAt
-            ? current
-            : next,
-        );
-        if (next.status === "Offline") stopCamera();
-      } catch {
-        toast.error("Pulse could not refresh your saved status.");
-      }
-    };
-    window.addEventListener("deg-pulse-change", syncPresence);
-    window.addEventListener("storage", syncPresence);
-    return () => {
-      window.removeEventListener("deg-pulse-change", syncPresence);
-      window.removeEventListener("storage", syncPresence);
-    };
-  }, [presenceKey, stopCamera]);
-
   async function toggleCamera() {
     if (cameraOn) {
       stopCamera();
@@ -213,19 +235,29 @@ export function RemoteWork() {
       status,
       expiresAt,
     }));
-    if (presenceKey) keepExpiryRunning(presenceKey, expiresAt);
   }
 
   const remain = presence.expiresAt
     ? Math.max(1, Math.ceil((presence.expiresAt - now) / 60_000))
     : null;
-  const workState = !checkedIn
-    ? null
-    : ["Short Break", "Meal Break", "Offline"].includes(presence.status)
-      ? "Away"
-      : "At Work";
-  const isSearchMatch =
-    !memberSearch.trim() || displayName.toLowerCase().includes(memberSearch.trim().toLowerCase());
+  const visiblePresence = teamPresence.filter((member) =>
+    member.name.toLowerCase().includes(memberSearch.trim().toLowerCase()),
+  );
+  const awayStatuses = new Set<WorkStatus>(["Meal Break", "Short Break", "Offline"]);
+  const isOnline = (member: TeamPresence) => now - member.lastSeenAt < 150_000;
+  const atWorkMembers = visiblePresence.filter(
+    (member) => isOnline(member) && !awayStatuses.has(member.status),
+  );
+  const awayMembers = visiblePresence.filter(
+    (member) => !isOnline(member) || awayStatuses.has(member.status),
+  );
+  const getInitials = (name: string) =>
+    name
+      .split(/[\s@._-]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join("");
 
   return (
     <div className="space-y-5 animate-rise">
@@ -288,7 +320,9 @@ export function RemoteWork() {
               </DropdownMenuContent>
             </DropdownMenu>
             <span className="text-sm text-muted-foreground">
-              Department member directory is not configured
+              {presenceError
+                ? "Workspace presence is unavailable"
+                : `${teamPresence.length} workspace ${teamPresence.length === 1 ? "member" : "members"} · live availability`}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -335,34 +369,40 @@ export function RemoteWork() {
 
         <div className="grid gap-4 bg-muted/30 p-4 xl:grid-cols-3">
           <PresencePanel
-            title="At Work"
+            title={`At Work (${atWorkMembers.length})`}
             icon={<BriefcaseBusiness />}
-            empty={!isSearchMatch || workState !== "At Work"}
+            empty={atWorkMembers.length === 0}
             emptyText={
-              isSearchMatch ? "No team directory is connected." : "No members match this search."
+              memberSearch ? "No members match this search." : "No one is currently active."
             }
           >
-            <MemberRow
-              name={displayName}
-              initials={initials}
-              detail={presence.status}
-              checkedInAt={presence.checkedInAt}
-            />
+            {atWorkMembers.map((member) => (
+              <MemberRow
+                key={member.userId}
+                name={member.name}
+                initials={getInitials(member.name)}
+                detail={member.status}
+                checkedInAt={member.checkedInAt}
+                online
+              />
+            ))}
           </PresencePanel>
           <PresencePanel
-            title="Away"
+            title={`Away (${awayMembers.length})`}
             icon={<Users />}
-            empty={!isSearchMatch || workState !== "Away"}
-            emptyText={
-              isSearchMatch ? "No team directory is connected." : "No members match this search."
-            }
+            empty={awayMembers.length === 0}
+            emptyText={memberSearch ? "No members match this search." : "No one is away."}
           >
-            <MemberRow
-              name={displayName}
-              initials={initials}
-              detail={presence.status}
-              checkedInAt={presence.checkedInAt}
-            />
+            {awayMembers.map((member) => (
+              <MemberRow
+                key={member.userId}
+                name={member.name}
+                initials={getInitials(member.name)}
+                detail={isOnline(member) ? member.status : "Offline"}
+                checkedInAt={member.checkedInAt}
+                online={false}
+              />
+            ))}
           </PresencePanel>
           <PresencePanel
             title="Meetings"
@@ -438,10 +478,9 @@ export function RemoteWork() {
         </div>
         <p className="flex w-full items-start gap-2 border-t border-border pt-3 text-xs leading-5 text-muted-foreground">
           <CircleHelp className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          Your status and check-in are saved in this browser for this user and workspace. Shared
-          Supabase presence and attendance storage are not configured. DND cannot suppress app
-          notifications until a notification service is connected. Closing Pulse leaves the work
-          session and timer unchanged.
+          Your status and check-in are shared with members of this workspace through Supabase.
+          Availability updates while you are signed in. DND can suppress in-app notification sounds;
+          phone push notifications require a notification service.
         </p>
       </section>
     </div>
@@ -528,16 +567,22 @@ function MemberRow({
   initials,
   detail,
   checkedInAt,
+  online,
 }: {
   name: string;
   initials: string;
   detail: string;
   checkedInAt: number | null;
+  online: boolean;
 }) {
   return (
     <div className="flex items-center gap-3 p-4">
-      <span className="flex size-9 items-center justify-center rounded-full bg-secondary text-sm font-semibold">
+      <span className="relative flex size-9 items-center justify-center rounded-full bg-secondary text-sm font-semibold">
         {initials}
+        <span
+          aria-label={online ? "Online" : "Offline"}
+          className={`absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-card ${online ? "bg-ochre" : "bg-muted-foreground/50"}`}
+        />
       </span>
       <div className="min-w-0">
         <p className="truncate text-sm font-medium">{name}</p>
@@ -551,3 +596,4 @@ function MemberRow({
     </div>
   );
 }
+

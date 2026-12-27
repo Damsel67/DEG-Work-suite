@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AtSign,
   AudioLines,
@@ -26,6 +26,7 @@ import {
   Search,
   Users,
   UsersRound,
+  UserRound,
   Video,
   type LucideIcon,
 } from "lucide-react";
@@ -404,6 +405,13 @@ export function HuddleContextualWorkspace({
           <FilesBrowser destination={activeView} />
         ) : section === "calendar" ? (
           <CalendarView selectedCalendar={activeView} />
+        ) : section === "contacts" &&
+          (activeView === "all-users" || activeView === "team-availability") ? (
+          <WorkspaceDirectoryView
+            workspaceId={workspace?.id ?? null}
+            view={activeView}
+            query={query}
+          />
         ) : section === "history" && activeView === "hashtags" ? (
           <HashtagOverview />
         ) : (
@@ -449,6 +457,145 @@ export function HuddleContextualWorkspace({
           </div>
         )}
       </main>
+    </div>
+  );
+}
+
+type WorkspaceDirectoryMember = { user_id: string; display_name: string };
+type WorkspacePresenceRow = {
+  user_id: string;
+  status: string;
+  checked_in_at: string | null;
+  last_seen_at: string;
+};
+
+function WorkspaceDirectoryView({
+  workspaceId,
+  view,
+  query,
+}: {
+  workspaceId: string | null;
+  view: "all-users" | "team-availability";
+  query: string;
+}) {
+  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
+  const [members, setMembers] = useState<WorkspaceDirectoryMember[]>([]);
+  const [presence, setPresence] = useState<WorkspacePresenceRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    if (!workspaceId) {
+      setLoading(false);
+      setError("Select a workspace to view its people.");
+      return;
+    }
+    setLoading(true);
+    const directoryResult = await supabase.rpc("list_huddle_workspace_members", {
+      target_workspace_id: workspaceId,
+    });
+    if (directoryResult.error) {
+      setError(directoryResult.error.message);
+      setLoading(false);
+      return;
+    }
+    setMembers((directoryResult.data ?? []) as WorkspaceDirectoryMember[]);
+    if (view === "team-availability") {
+      const presenceResult = await supabase
+        .from("workspace_presence")
+        .select("user_id, status, checked_in_at, last_seen_at")
+        .eq("workspace_id", workspaceId);
+      if (presenceResult.error) {
+        setError(presenceResult.error.message);
+        setLoading(false);
+        return;
+      }
+      setPresence((presenceResult.data ?? []) as WorkspacePresenceRow[]);
+    }
+    setError("");
+    setLoading(false);
+  }, [supabase, view, workspaceId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (view !== "team-availability" || !workspaceId) return;
+    const channel = supabase
+      .channel(`huddle-directory-presence:${workspaceId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "workspace_presence",
+          filter: `workspace_id=eq.${workspaceId}`,
+        },
+        () => void load(),
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [load, supabase, view, workspaceId]);
+
+  const presenceByUser = new Map(presence.map((row) => [row.user_id, row]));
+  const visibleMembers = members.filter((member) =>
+    member.display_name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const now = Date.now();
+
+  if (loading) return <p className="text-sm text-muted-foreground">Loading workspace members…</p>;
+  if (error)
+    return (
+      <p
+        role="alert"
+        className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground"
+      >
+        The workspace directory could not be loaded: {error}
+      </p>
+    );
+  if (visibleMembers.length === 0)
+    return (
+      <p className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+        {query ? "No members match your search." : "No workspace members yet."}
+      </p>
+    );
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border bg-card/30">
+      <div className="divide-y divide-border">
+        {visibleMembers.map((member) => {
+          const row = presenceByUser.get(member.user_id);
+          const online = Boolean(row && now - Date.parse(row.last_seen_at) < 150_000);
+          return (
+            <div key={member.user_id} className="flex items-center gap-3 px-4 py-3">
+              <span className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <UserRound className="size-4" aria-hidden="true" />
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-card ${online ? "bg-ochre" : "bg-muted-foreground/50"}`}
+                />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">{member.display_name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {view === "all-users" ? "Workspace member" : online ? row?.status : "Offline"}
+                </p>
+              </div>
+              {view === "team-availability" && row?.checked_in_at && (
+                <span className="text-xs text-muted-foreground">
+                  Since{" "}
+                  {new Date(row.checked_in_at).toLocaleTimeString([], {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
