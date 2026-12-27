@@ -41,6 +41,7 @@ import {
 import { useWorkspace } from "@/lib/supabase/workspace-context";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { createCalendarFeedLink } from "@/lib/calendar-feed.server";
+import { HuddleConversations } from "@/components/app/HuddleConversations";
 
 type Section = "chats" | "channels" | "contacts" | "history" | "files" | "calendar";
 type NavEntry = { key: string; label: string; icon: LucideIcon; group?: string };
@@ -223,6 +224,10 @@ export function HuddleContextualWorkspace({
   const copy = EMPTY_COPY[activeView];
   const availableGroups = [...new Set(entries.map((entry) => entry.group).filter(Boolean))];
 
+  if (section === "chats") {
+    return <HuddleConversations workspaceId={workspace?.id ?? null} />;
+  }
+
   return (
     <div className="flex min-h-0 w-full flex-1 max-md:flex-col">
       <aside
@@ -231,9 +236,6 @@ export function HuddleContextualWorkspace({
       >
         <div className="border-b border-border px-4 py-4">
           <h1 className="text-base font-semibold">{SECTION_TITLES[section]}</h1>
-          {section === "chats" && (
-            <p className="mt-1 text-xs text-muted-foreground">Recent messages and conversations</p>
-          )}
           {section === "channels" && (
             <p className="mt-1 text-xs text-muted-foreground">Browse company channels</p>
           )}
@@ -412,12 +414,6 @@ export function HuddleContextualWorkspace({
               </span>
               <h3 className="mt-4 font-semibold">{copy?.title ?? "Nothing here yet"}</h3>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">{copy?.detail}</p>
-              {section === "chats" && (
-                <p className="mt-4 text-xs leading-5 text-muted-foreground">
-                  Conversation panels need persistent conversations and membership records before
-                  they can be opened or split side by side.
-                </p>
-              )}
               {query && section !== "history" && (
                 <p className="mt-3 text-xs text-muted-foreground" role="status">
                   Search is ready; there are no connected{" "}
@@ -823,7 +819,11 @@ function CalendarView({ selectedCalendar }: { selectedCalendar: string }) {
             disabled={feedBusy}
           >
             <CalendarDays aria-hidden="true" />
-            {feedBusy ? "Connecting…" : calendarFeedUrl ? "Create new link" : "Connect phone calendar"}
+            {feedBusy
+              ? "Connecting…"
+              : calendarFeedUrl
+                ? "Create new link"
+                : "Connect phone calendar"}
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -854,7 +854,10 @@ function CalendarView({ selectedCalendar }: { selectedCalendar: string }) {
       </div>
 
       {calendarFeedUrl && (
-        <section className="rounded-lg border border-border bg-card/50 p-4" aria-label="Phone calendar connection">
+        <section
+          className="rounded-lg border border-border bg-card/50 p-4"
+          aria-label="Phone calendar connection"
+        >
           <h3 className="text-sm font-semibold">Add DEG reminders to your phone calendar</h3>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             Paste this private link into Apple Calendar, Google Calendar (From URL), or Outlook
@@ -1081,3 +1084,4 @@ function HashtagOverview() {
     </div>
   );
 }
+
